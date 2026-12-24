@@ -1,7 +1,10 @@
 // Package whatsapp reads the data the WhatsApp desktop app keeps on this Mac.
 package whatsapp
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type Chat struct {
 	ID         int64  `json:"id"`
@@ -17,6 +20,9 @@ type Chat struct {
 	IsSelf   bool   `json:"isSelf"`
 	HasDraft bool   `json:"hasDraft"`
 }
+
+// IsAI reports whether the other side is an AI character rather than a person or group.
+func (chat Chat) IsAI() bool { return strings.HasSuffix(chat.JID, "@bot") }
 
 type Message struct {
 	ID     int64     `json:"id"`

@@ -20,11 +20,13 @@ type fakeWhatsApp struct {
 	open         openChat
 	isDialogOpen bool
 	readError    error
+	titleError   error
 	searchError  error
 	hasDraft     bool
 
 	headerAfterOpening   string
 	composerAfterOpening string
+	opensAIChat          bool
 	headerBeforeFill     string
 	headerBeforePress    string
 	pressError           error
@@ -36,18 +38,24 @@ type fakeWhatsApp struct {
 
 func (f *fakeWhatsApp) hasDialogOpen() (bool, error)   { return f.isDialogOpen, nil }
 func (f *fakeWhatsApp) isShowing(string) (bool, error) { return f.searchError == nil, f.searchError }
-func (f *fakeWhatsApp) openChat() (openChat, error)    { return f.open, f.readError }
+func (f *fakeWhatsApp) textOnScreen() (string, error) {
+	return f.open.composerText, errors.Join(f.readError, f.searchError)
+}
+func (f *fakeWhatsApp) openChat() (openChat, error) {
+	return f.open, errors.Join(f.readError, f.titleError)
+}
 
 func (f *fakeWhatsApp) openLink(link string) error {
 	parsed, err := url.Parse(link)
 	f.opened = true
+	f.titleError = nil
 	f.open = openChat{header: f.headerAfterOpening, composerText: parsed.Query().Get("text")}
 	return err
 }
 
 func (f *fakeWhatsApp) openBySearch(whatsapp.Chat) error {
 	f.opened = true
-	f.open = openChat{header: f.headerAfterOpening, composerText: f.composerAfterOpening}
+	f.open = openChat{header: f.headerAfterOpening, isFromMessageList: f.opensAIChat, composerText: f.composerAfterOpening}
 	return nil
 }
 
@@ -143,6 +151,52 @@ func TestBusyWhatsAppIsLeftWhereItWas(t *testing.T) {
 
 		if app.opened || app.filled {
 			t.Errorf("%s: WhatsApp must stay on the chat it was showing", name)
+		}
+	}
+}
+
+func TestAnUntitledScreenDoesNotBlockSendingToAnotherChat(t *testing.T) {
+	app := &fakeWhatsApp{
+		titleError:         errors.New("no title"),
+		headerAfterOpening: "Rahim",
+		storedAfterPress:   []whatsapp.SentMessage{{ChatID: rahim.ID, Text: "hi", HasReachedServer: true}},
+	}
+
+	if _, err := app.send("hi", rahim); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAnAIChatOnlyMatchesAnAITarget(t *testing.T) {
+	ordinary := whatsapp.Chat{ID: 3, JID: "3@g.us", Name: "Helper", IsGroup: true}
+	ai := whatsapp.Chat{ID: 4, JID: "4@bot", Name: "Helper"}
+
+	app := &fakeWhatsApp{headerAfterOpening: "Helper", opensAIChat: true}
+	app.send("hi", ordinary)
+	if app.filled || app.pressed {
+		t.Error("a group must not be confirmed by an AI chat with the same name")
+	}
+
+	app = &fakeWhatsApp{
+		headerAfterOpening: "Helper",
+		opensAIChat:        true,
+		storedAfterPress:   []whatsapp.SentMessage{{ChatID: ai.ID, Text: "hi", HasReachedServer: true}},
+	}
+	if _, err := app.send("hi", ai); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestNameFromMessageList(t *testing.T) {
+	cases := map[string]string{
+		"\u200eMessages in chat with Helper":     "Helper",
+		"\u200eMessages in chat with Big Helper": "Big Helper",
+		"Something else Helper":                  "",
+		"":                                       "",
+	}
+	for label, want := range cases {
+		if got := nameFromMessageList(label); got != want {
+			t.Errorf("nameFromMessageList(%q) = %q, want %q", label, got, want)
 		}
 	}
 }

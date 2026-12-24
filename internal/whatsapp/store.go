@@ -118,7 +118,7 @@ func (store *Store) Chats() ([]Chat, error) {
 }
 
 // Messages returns the latest messages of one chat, oldest first. Group events such as
-// "X joined" (types 6 and 10) and entries the app itself never shows (76) are left out.
+// "X joined" (types 6 and 10) and entries the app itself never shows (76, and 87 in AI chats) are left out.
 func (store *Store) Messages(chat Chat, limit int) ([]Message, error) {
 	rows, err := store.chatStorage.Query(`
 		SELECT message.Z_PK, CAST(message.ZMESSAGEDATE AS REAL), message.ZISFROMME = 1, message.ZMESSAGETYPE,
@@ -128,7 +128,7 @@ func (store *Store) Messages(chat Chat, limit int) ([]Message, error) {
 		FROM ZWAMESSAGE message
 		LEFT JOIN ZWAMEDIAITEM media ON media.Z_PK = message.ZMEDIAITEM
 		LEFT JOIN ZWAGROUPMEMBER member ON member.Z_PK = message.ZGROUPMEMBER
-		WHERE message.ZCHATSESSION = ? AND message.ZMESSAGETYPE NOT IN (6, 10, 76)
+		WHERE message.ZCHATSESSION = ? AND message.ZMESSAGETYPE NOT IN (6, 10, 76, 87)
 		ORDER BY message.ZSORT DESC, message.Z_PK DESC
 		LIMIT ?`, chat.ID, limit)
 	if err != nil {

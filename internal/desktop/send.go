@@ -17,14 +17,17 @@ func (e UncertainError) Error() string { return "do not resend yet: " + e.reason
 func (e UncertainError) Unwrap() error { return e.reason }
 
 type openChat struct {
-	header       string
-	composerText string
+	header string
+	// isFromMessageList is true when WhatsApp shows no header, as in AI chats.
+	isFromMessageList bool
+	composerText      string
 }
 
 // screen is what sending needs from the WhatsApp window.
 type screen interface {
 	hasDialogOpen() (bool, error)
 	isShowing(identifier string) (bool, error)
+	textOnScreen() (string, error)
 	openChat() (openChat, error)
 	openLink(link string) error
 	openBySearch(chat whatsapp.Chat) error
@@ -112,16 +115,11 @@ func (s sender) refuseIfBusy(chat whatsapp.Chat) error {
 	if hasDraft {
 		return errDraft
 	}
-	// With no chat open, or one you cannot write in, there is no composer and so no draft on screen.
-	hasComposer, err := s.app.isShowing(composer)
-	if err != nil || !hasComposer {
-		return err
-	}
-	open, err := s.app.openChat()
+	textOnScreen, err := s.app.textOnScreen()
 	if err != nil {
 		return err
 	}
-	if open.composerText != "" {
+	if textOnScreen != "" {
 		return errDraft
 	}
 	return nil
@@ -186,6 +184,10 @@ func (s sender) waitFor(check func(openChat) error) error {
 }
 
 func checkHeader(open openChat, chat whatsapp.Chat) error {
+	// Otherwise an AI chat could pass for a group or person with the same name.
+	if open.isFromMessageList && !chat.IsAI() {
+		return fmt.Errorf("WhatsApp is showing an AI chat, or no chat title, instead of %q", chat.Name)
+	}
 	if !whatsapp.HeaderMatches(open.header, chat) {
 		return fmt.Errorf("WhatsApp is showing %q instead of %q", whatsapp.Clean(open.header), chat.Name)
 	}

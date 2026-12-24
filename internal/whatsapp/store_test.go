@@ -100,6 +100,7 @@ func TestMessagesAreLatestOldestFirstWithSenderNames(t *testing.T) {
 		INSERT INTO ZWAMESSAGE VALUES (4, 1, 40, 1, 0, 'nice', NULL, NULL, 4, 1);
 		INSERT INTO ZWAMESSAGE VALUES (5, 1, 50, 1, 59, NULL, NULL, NULL, 5, 1);
 		INSERT INTO ZWAMESSAGE VALUES (6, 1, 60, 1, 999, NULL, NULL, NULL, 6, 1);
+		INSERT INTO ZWAMESSAGE VALUES (8, 1, 80, 1, 87, NULL, NULL, NULL, 8, 8);
 		INSERT INTO ZWAMESSAGE VALUES (7, 1, 70, 0, 14, '3A893871CE', NULL, 7, 7, 0);`)
 
 	messages, err := store.Messages(Chat{ID: 1, IsGroup: true}, 5)

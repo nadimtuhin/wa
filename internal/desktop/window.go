@@ -18,15 +18,19 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"time"
 	"unicode/utf16"
 	"unsafe"
+
+	"github.com/nadimtuhin/wa/internal/whatsapp"
 )
 
 const (
 	bundleID = "net.whatsapp.WhatsApp"
 
 	header            = "NavigationBar_HeaderViewButton"
+	messageList       = "ChatMessagesTableView"
 	composer          = "ChatBar_ComposerTextView"
 	sendButton        = "ChatBar_SendButton"
 	searchField       = "TokenizedSearchBar_TextView"
@@ -133,29 +137,82 @@ func (app window) press(identifier string) error {
 	return target.press()
 }
 
+// textOnScreen is what is typed in the message box, or "" when no chat you can write in is open.
+func (app window) textOnScreen() (string, error) {
+	composers, err := app.withIdentifier(composer)
+	if err != nil {
+		return "", err
+	}
+	text := ""
+	for _, box := range composers {
+		typed, err := box.read(C.valueAttribute())
+		if err != nil {
+			return "", err
+		}
+		text += typed
+	}
+	return text, nil
+}
+
 func (app window) openChat() (openChat, error) {
 	_, _, chat, err := app.readOpenChat()
 	return chat, err
 }
 
-func (app window) readOpenChat() (headerElement, composerElement element, chat openChat, err error) {
-	if headerElement, err = app.only(header); err != nil {
+// title names the open chat. AI chats have no header, but their message list carries the name.
+type title struct {
+	element       element
+	isMessageList bool
+}
+
+func (app window) title() (title, error) {
+	headers, err := app.withIdentifier(header)
+	if err != nil {
+		return title{}, err
+	}
+	if len(headers) > 0 {
+		found, err := app.only(header)
+		return title{element: found}, err
+	}
+	found, err := app.only(messageList)
+	return title{element: found, isMessageList: true}, err
+}
+
+func (t title) name() (string, error) {
+	label, err := t.element.read(C.labelAttribute())
+	if err != nil || !t.isMessageList {
+		return label, err
+	}
+	return nameFromMessageList(label), nil
+}
+
+// nameFromMessageList returns "" for any other wording, such as another language, so nothing gets sent.
+func nameFromMessageList(label string) string {
+	name, isFound := strings.CutPrefix(whatsapp.Clean(label), "Messages in chat with ")
+	if !isFound {
+		return ""
+	}
+	return name
+}
+
+func (app window) readOpenChat() (chatTitle title, composerElement element, chat openChat, err error) {
+	if chatTitle, err = app.title(); err != nil {
 		return
 	}
 	if composerElement, err = app.only(composer); err != nil {
 		return
 	}
-	chat, err = readChat(headerElement, composerElement)
+	chat, err = readChat(chatTitle, composerElement)
 	return
 }
 
-func readChat(headerElement, composerElement element) (openChat, error) {
-	name, err := headerElement.read(C.labelAttribute())
+func readChat(chatTitle title, composerElement element) (openChat, error) {
+	name, err := chatTitle.name()
 	if err != nil {
 		return openChat{}, err
 	}
 	text, err := composerElement.read(C.valueAttribute())
-	return openChat{header: name, composerText: text}, err
+	return openChat{header: name, isFromMessageList: chatTitle.isMessageList, composerText: text}, err
 }
 
 // fillComposer sets the text directly: macOS rewrites typed quotes and dashes, and a paste
@@ -163,7 +220,7 @@ func readChat(headerElement, composerElement element) (openChat, error) {
 // WhatsApp does not always notice a value set this way, so it gets one letter too many and a
 // real Backspace. If that key goes missing, the caller sees text that is not ready to send.
 func (app window) fillComposer(text string, check func(openChat) error) error {
-	headerElement, composerElement, _, err := app.readOpenChat()
+	chatTitle, composerElement, _, err := app.readOpenChat()
 	if err != nil {
 		return err
 	}
@@ -176,7 +233,7 @@ func (app window) fillComposer(text string, check func(openChat) error) error {
 	}
 
 	// Checked on the very elements in use, to leave no time for a chat switch.
-	chat, err := readChat(headerElement, composerElement)
+	chat, err := readChat(chatTitle, composerElement)
 	if err != nil {
 		return err
 	}
@@ -199,11 +256,11 @@ func (app window) pressSend(check func(openChat) error) (isPressed bool, err err
 	if err != nil {
 		return false, err
 	}
-	headerElement, composerElement, _, err := app.readOpenChat()
+	chatTitle, composerElement, _, err := app.readOpenChat()
 	if err != nil {
 		return false, err
 	}
-	chat, err := readChat(headerElement, composerElement)
+	chat, err := readChat(chatTitle, composerElement)
 	if err != nil {
 		return false, err
 	}
