@@ -29,6 +29,14 @@ Give your terminal two permissions in System Settings > Privacy & Security:
 - `list` and `read` open WhatsApp's local SQLite files read-only. The app is not touched and nothing is marked as read.
 - `send` drives the app in the background through macOS Accessibility, then checks WhatsApp's database to confirm the message.
 
+## Lock
+
+`wa` asks for Touch ID or your Mac password: once per 5 minutes for `list`, `read` and `--dry-run`, and for every `send`. The prompt shows the recipient as you typed it and the start of the message; to see whose JID or number it is, use `--dry-run` first. An approved read opens reading for every program that runs `wa` as you, not only the terminal that asked.
+
+This is on by default, so scripts, agents and SSH sessions need you at the Mac. `wa lock off` turns it off after asking once more; `wa lock on` turns it back on and locks reading at once.
+
+It guards the `wa` command, not your messages. Any program running as you, with access to the files, can still read WhatsApp's unencrypted database or change the lock's files in `~/Library/Application Support/wa`.
+
 ## Before a message goes out
 
 - Partial names never pick a recipient; they only print suggestions.

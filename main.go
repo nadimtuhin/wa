@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nadimtuhin/wa/internal/desktop"
+	"github.com/nadimtuhin/wa/internal/lock"
 	"github.com/nadimtuhin/wa/internal/whatsapp"
 )
 
@@ -21,10 +22,13 @@ const usage = `wa: read and send WhatsApp messages through the WhatsApp desktop 
   wa list [name] [--limit 20] [--unread] [--json]
   wa read <chat> [--limit 20] [--json]
   wa send <chat> <message> [--dry-run]
+  wa lock on|off|status
 
 <chat> is the exact name, a phone number with country code, or a JID from "wa list --json".
 list and read never open WhatsApp, so nothing is marked as read.
 Put -- before a message that starts with --.
+wa asks for Touch ID or your Mac password: once per 5 minutes for list, read and
+--dry-run, and every time for send. "wa lock off" stops this.
 Leave the WhatsApp window alone while a send runs (about 3 seconds).
 Exit codes: 0 done, 1 failed and nothing was sent, 2 may have been sent, so check before resending.`
 
@@ -51,8 +55,11 @@ func run(arguments []string) error {
 		fmt.Println(usage)
 		return nil
 	}
-	commands := map[string]func(options, *whatsapp.Store) error{"list": runList, "read": runRead, "send": runSend}
-	command, isKnown := commands[arguments[0]]
+	if arguments[0] == "lock" {
+		return runLock(arguments[1:])
+	}
+	commands := map[string]command{"list": runList, "read": runRead, "send": runSend}
+	chosen, isKnown := commands[arguments[0]]
 	if !isKnown {
 		if arguments[0] == "help" || arguments[0] == "--help" || arguments[0] == "-h" {
 			fmt.Println(usage)
@@ -64,15 +71,89 @@ func run(arguments []string) error {
 	if err != nil {
 		return err
 	}
+	guard, err := lock.Open()
+	if err != nil {
+		return err
+	}
+	return runGuarded(guard, arguments[0], parsed, chosen, openStore)
+}
+
+type command func(options, *whatsapp.Store) error
+
+// runGuarded asks before opening the store, so that even "did you mean" suggestions stay private.
+func runGuarded(g guard, name string, parsed options, chosen command, open func() (*whatsapp.Store, error)) error {
+	if err := authorize(g, name, parsed); err != nil {
+		return err
+	}
+	store, err := open()
+	if err != nil {
+		return err
+	}
+	return chosen(parsed, store)
+}
+
+func openStore() (*whatsapp.Store, error) {
 	folder, err := whatsapp.DefaultFolder()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	store, err := whatsapp.OpenStore(folder)
+	return whatsapp.OpenStore(folder)
+}
+
+type guard interface {
+	AllowRead() error
+	AllowSend(reason string) error
+}
+
+func authorize(g guard, command string, parsed options) error {
+	if command == "send" && !parsed.dryRun && len(parsed.words) == 2 {
+		return g.AllowSend(sendReason(parsed.words[0], parsed.words[1]))
+	}
+	return g.AllowRead()
+}
+
+// sendReason completes the prompt's sentence: "wa" is trying to ...
+// The recipient comes first, so that no message text can pose as it.
+func sendReason(chat, message string) string {
+	return fmt.Sprintf("message %s: “%s”", shorten(chat, 60), shorten(message, 80))
+}
+
+func shorten(text string, limit int) string {
+	letters := []rune(strings.Join(strings.Fields(whatsapp.SafeForTerminal(whatsapp.Clean(text))), " "))
+	if len(letters) <= limit {
+		return string(letters)
+	}
+	return string(letters[:limit]) + "…"
+}
+
+func runLock(arguments []string) error {
+	guard, err := lock.Open()
 	if err != nil {
 		return err
 	}
-	return command(parsed, store)
+	action := strings.Join(arguments, " ")
+	switch action {
+	case "on":
+		err = guard.TurnOn()
+	case "off":
+		err = guard.TurnOff()
+	case "status":
+	default:
+		return errors.New("usage: wa lock on|off|status")
+	}
+	if err != nil {
+		return err
+	}
+	isOn, err := guard.IsOn()
+	if err != nil {
+		return err
+	}
+	if isOn {
+		fmt.Println("The lock is on.")
+	} else {
+		fmt.Println("The lock is off.")
+	}
+	return nil
 }
 
 type options struct {
