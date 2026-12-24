@@ -13,7 +13,5 @@ AXError waCopyChildren(AXUIElementRef element, CFArrayRef *children);
 bool waIsFocused(AXUIElementRef element);
 AXUIElementRef waChildAt(CFArrayRef children, CFIndex index);
 bool waPress(AXUIElementRef element);
+bool waScrollPage(AXUIElementRef element, bool isDown);
 bool waSetValue(AXUIElementRef element, const char *text);
-
-void waTypeText(pid_t process, const UniChar *text, size_t length);
-void waTypeBackspace(pid_t process);

@@ -1,8 +1,6 @@
 #import "bridge.h"
 #import <AppKit/AppKit.h>
 
-static const CGKeyCode backspaceKey = 51;
-static const useconds_t keyPause = 12000;
 
 bool waIsTrusted(void) { return AXIsProcessTrusted(); }
 
@@ -77,24 +75,11 @@ bool waPress(AXUIElementRef element) {
     return AXUIElementPerformAction(element, kAXPressAction) == kAXErrorSuccess;
 }
 
+bool waScrollPage(AXUIElementRef element, bool isDown) {
+    return AXUIElementPerformAction(element, isDown ? CFSTR("AXScrollDownByPage") : CFSTR("AXScrollUpByPage")) == kAXErrorSuccess;
+}
 bool waSetValue(AXUIElementRef element, const char *text) {
     @autoreleasepool {
         return AXUIElementSetAttributeValue(element, kAXValueAttribute, (__bridge CFStringRef)@(text)) == kAXErrorSuccess;
     }
 }
-
-static void postKey(pid_t process, CGKeyCode key, const UniChar *text, size_t length) {
-    for (int isDown = 1; isDown >= 0; isDown--) {
-        CGEventRef event = CGEventCreateKeyboardEvent(NULL, key, isDown);
-        if (event == NULL) return;
-        CGEventSetFlags(event, 0);
-        if (length > 0) CGEventKeyboardSetUnicodeString(event, length, text);
-        CGEventPostToPid(process, event);
-        CFRelease(event);
-        usleep(keyPause);
-    }
-}
-
-void waTypeText(pid_t process, const UniChar *text, size_t length) { postKey(process, 0, text, length); }
-
-void waTypeBackspace(pid_t process) { postKey(process, backspaceKey, NULL, 0); }

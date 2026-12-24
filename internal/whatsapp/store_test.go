@@ -118,7 +118,7 @@ func TestMessagesAreLatestOldestFirstWithSenderNames(t *testing.T) {
 	}
 }
 
-func TestSharesNameSeesEverythingSearchCanShow(t *testing.T) {
+func TestSharesNameSeesEveryChatAndContact(t *testing.T) {
 	store := openFixture(t, `
 		INSERT INTO ZWACHATSESSION VALUES (1, '1@g.us', 'Office', 1, 0, 0, 1, NULL, 0, 0, NULL);
 		INSERT INTO ZWACHATSESSION VALUES (2, '2@g.us', 'office', 4, 0, 0, 1, NULL, 0, 0, NULL);

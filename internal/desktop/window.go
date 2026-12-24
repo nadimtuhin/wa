@@ -20,7 +20,6 @@ import (
 	"os/exec"
 	"strings"
 	"time"
-	"unicode/utf16"
 	"unsafe"
 
 	"github.com/nadimtuhin/wa/internal/whatsapp"
@@ -29,13 +28,11 @@ import (
 const (
 	bundleID = "net.whatsapp.WhatsApp"
 
-	header            = "NavigationBar_HeaderViewButton"
-	messageList       = "ChatMessagesTableView"
-	composer          = "ChatBar_ComposerTextView"
-	sendButton        = "ChatBar_SendButton"
-	searchField       = "TokenizedSearchBar_TextView"
-	closeSearchButton = "TokenizedSearchBar_DeleteButton"
-	chatSearchResult  = "ChatListSearchView_ChatResult"
+	header       = "NavigationBar_HeaderViewButton"
+	messageList  = "ChatMessagesTableView"
+	composer     = "ChatBar_ComposerTextView"
+	sendButton   = "ChatBar_SendButton"
+	chatListView = "ChatListView_TableView"
 
 	focusLimit = 2 * time.Second
 )
@@ -51,12 +48,6 @@ type element C.AXUIElementRef
 type window struct {
 	process C.pid_t
 	root    element
-}
-
-type searchResult struct {
-	label   string
-	preview string
-	button  element
 }
 
 func connect() (window, error) {
@@ -89,7 +80,7 @@ func runningWindow() (window, bool) {
 		return window{}, false
 	}
 	app := window{process: process, root: element(C.AXUIElementCreateApplication(process))}
-	return app, app.seesNow(searchField) || app.seesNow(composer)
+	return app, app.seesNow(chatListView) || app.seesNow(composer)
 }
 
 func openInBackground(arguments ...string) error {
@@ -216,10 +207,9 @@ func readChat(chatTitle title, composerElement element) (openChat, error) {
 	return openChat{header: name, isFromMessageList: chatTitle.isMessageList, composerText: text}, err
 }
 
-// fillComposer sets the text directly: macOS rewrites typed quotes and dashes, and a paste
-// can land after the clipboard was restored and insert something private.
-// WhatsApp does not always notice a value set this way, so it gets one letter too many and a
-// real Backspace. If that key goes missing, the caller sees text that is not ready to send.
+// fillComposer sets the text directly and sends no keystrokes: in the background WhatsApp can hold
+// those back and deliver them later, into another chat. A paste could likewise insert something private.
+// WhatsApp notices a value set this way only when the box changes height, hence the padding.
 func (app window) fillComposer(text string, check func(openChat) error) error {
 	chatTitle, composerElement, _, err := app.readOpenChat()
 	if err != nil {
@@ -241,13 +231,7 @@ func (app window) fillComposer(text string, check func(openChat) error) error {
 	if err := check(chat); err != nil {
 		return err
 	}
-	value := C.CString(text + "x")
-	defer C.free(unsafe.Pointer(value))
-	if !bool(C.waSetValue(C.AXUIElementRef(composerElement), value)) {
-		return errors.New("WhatsApp's message box did not accept the text")
-	}
-	C.waTypeBackspace(app.process)
-	return nil
+	return composerElement.setValue(text + padding)
 }
 
 // pressSend finds every element first, so nothing slow happens between the check and the press.
@@ -271,25 +255,51 @@ func (app window) pressSend(check func(openChat) error) (isPressed bool, err err
 	return true, button.press()
 }
 
-// chatSearchResults lists the chats (not messages) that the current search found.
-func (app window) chatSearchResults() ([]searchResult, error) {
-	rows, err := app.withIdentifier(chatSearchResult)
+// openFromList opens a chat from the sidebar. The caller must check which chat opened.
+func (app window) openFromList(chat whatsapp.Chat) error {
+	return openFromList(app, chat, scrollTime)
+}
+
+func (app window) rows() ([]listRow, error) {
+	list, err := app.only(chatListView)
+	if err != nil {
+		return nil, errors.New("WhatsApp's chat list is not showing. Close its search or settings and try again")
+	}
+	children, err := list.children()
 	if err != nil {
 		return nil, err
 	}
-	var results []searchResult
-	for _, row := range rows {
+	var rows []listRow
+	for _, row := range children {
 		if button, isFound := row.chatButton(); isFound {
-			results = append(results, searchResult{label: row.label(), preview: row.readOrEmpty(C.valueAttribute()), button: button})
+			rows = append(rows, listRow{label: row.label(), isCommunityRow: row.role() == "AXGroup", row: row, button: button})
 		}
 	}
-	return results, nil
+	return rows, nil
 }
 
-// chatButton is the row itself for most chats. A community group's row instead holds two
+func (app window) scroll(isDown bool) error {
+	list, err := app.only(chatListView)
+	if err != nil {
+		return err
+	}
+	// At either end WhatsApp may refuse; the caller notices that the rows stay the same.
+	C.waScrollPage(C.AXUIElementRef(list), C.bool(isDown))
+	return nil
+}
+
+// open reads the label again: a new message can move the list and reuse the row for another chat.
+func (app window) open(row listRow) error {
+	if row.row.label() != row.label {
+		return errors.New("WhatsApp's chat list moved. Try again")
+	}
+	return row.button.press()
+}
+
+// chatButton is the row itself for most chats; the row of the open chat is an AXStaticText. A community group's row instead holds two
 // buttons, and the one for the community (not the group) has an identifier.
 func (e element) chatButton() (element, bool) {
-	if e.role() == "AXButton" {
+	if role := e.role(); role == "AXButton" || role == "AXStaticText" {
 		return e, true
 	}
 	children, _ := e.children()
@@ -299,27 +309,6 @@ func (e element) chatButton() (element, bool) {
 		}
 	}
 	return e, false
-}
-
-func (app window) isSearchFocused() bool {
-	field, err := app.only(searchField)
-	return err == nil && bool(C.waIsFocused(C.AXUIElementRef(field)))
-}
-
-func (app window) searchText() string {
-	field, err := app.only(searchField)
-	if err != nil {
-		return ""
-	}
-	return whatsapp.Clean(field.readOrEmpty(C.valueAttribute()))
-}
-
-// typeSearch types into the focused search field: unlike the composer, it ignores a value set directly.
-func (app window) typeSearch(text string) {
-	for _, character := range text {
-		units := utf16.Encode([]rune{character})
-		C.waTypeText(app.process, (*C.UniChar)(unsafe.Pointer(&units[0])), C.size_t(len(units)))
-	}
 }
 
 func (app window) withIdentifier(identifier string) ([]element, error) {
@@ -368,6 +357,15 @@ func (e element) children() ([]element, error) {
 func (e element) press() error {
 	if !bool(C.waPress(C.AXUIElementRef(e))) {
 		return errors.New("WhatsApp did not accept the click")
+	}
+	return nil
+}
+
+func (e element) setValue(text string) error {
+	value := C.CString(text)
+	defer C.free(unsafe.Pointer(value))
+	if !bool(C.waSetValue(C.AXUIElementRef(e), value)) {
+		return errors.New("WhatsApp's message box did not accept the text")
 	}
 	return nil
 }

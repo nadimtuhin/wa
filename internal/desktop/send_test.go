@@ -17,12 +17,13 @@ var (
 
 // fakeWhatsApp stands in for both the window and the database.
 type fakeWhatsApp struct {
-	open         openChat
-	isDialogOpen bool
-	readError    error
-	titleError   error
-	searchError  error
-	hasDraft     bool
+	open           openChat
+	isDialogOpen   bool
+	readError      error
+	titleError     error
+	searchError    error
+	hasDraft       bool
+	hasStaleButton bool
 
 	headerAfterOpening   string
 	composerAfterOpening string
@@ -36,8 +37,10 @@ type fakeWhatsApp struct {
 	opened, filled, pressed bool
 }
 
-func (f *fakeWhatsApp) hasDialogOpen() (bool, error)   { return f.isDialogOpen, nil }
-func (f *fakeWhatsApp) isShowing(string) (bool, error) { return f.searchError == nil, f.searchError }
+func (f *fakeWhatsApp) hasDialogOpen() (bool, error) { return f.isDialogOpen, nil }
+func (f *fakeWhatsApp) isShowing(string) (bool, error) {
+	return f.open.composerText != "" || f.hasStaleButton, f.searchError
+}
 func (f *fakeWhatsApp) textOnScreen() (string, error) {
 	return f.open.composerText, errors.Join(f.readError, f.searchError)
 }
@@ -53,7 +56,7 @@ func (f *fakeWhatsApp) openLink(link string) error {
 	return err
 }
 
-func (f *fakeWhatsApp) openBySearch(whatsapp.Chat) error {
+func (f *fakeWhatsApp) openFromList(whatsapp.Chat) error {
 	f.opened = true
 	f.open = openChat{header: f.headerAfterOpening, isFromMessageList: f.opensAIChat, composerText: f.composerAfterOpening}
 	return nil
@@ -67,7 +70,7 @@ func (f *fakeWhatsApp) fillComposer(text string, check func(openChat) error) err
 		return err
 	}
 	f.filled = true
-	f.open.composerText = text
+	f.open.composerText = text + padding
 	return nil
 }
 
@@ -96,7 +99,7 @@ func (f *fakeWhatsApp) send(text string, chat whatsapp.Chat) (bool, error) {
 	return sender{app: f, store: f, patience: 5 * time.Millisecond}.send(text, chat)
 }
 
-func TestSendDeliversByLinkAndBySearch(t *testing.T) {
+func TestSendDeliversByLinkAndFromList(t *testing.T) {
 	for _, chat := range []whatsapp.Chat{rahim, family} {
 		app := &fakeWhatsApp{
 			headerAfterOpening: chat.Name,
@@ -123,9 +126,10 @@ func TestSendNeverPressesWhenSomethingIsOff(t *testing.T) {
 		"draft in the opened chat": {family, fakeWhatsApp{headerAfterOpening: "Family", composerAfterOpening: "half"}, "draft"},
 		"composer unreadable":      {rahim, fakeWhatsApp{readError: errors.New("busy")}, "busy"},
 		"window search failed":     {rahim, fakeWhatsApp{searchError: errors.New("busy")}, "busy"},
+		"stale Send button":        {family, fakeWhatsApp{headerAfterOpening: "Family", hasStaleButton: true}, "empty message"},
 		"name is shared":           {family, fakeWhatsApp{sharesName: true}, "also called"},
 		"link opened another chat": {rahim, fakeWhatsApp{headerAfterOpening: "Karim"}, "instead of"},
-		"search opened another":    {family, fakeWhatsApp{headerAfterOpening: "Family 2"}, "instead of"},
+		"list opened another":      {family, fakeWhatsApp{headerAfterOpening: "Family 2"}, "instead of"},
 		"chat switched at the end": {rahim, fakeWhatsApp{headerAfterOpening: "Rahim", headerBeforePress: "Karim"}, "instead of"},
 	}
 	for name, c := range cases {
@@ -281,15 +285,33 @@ func TestPhoneLinkKeepsTheTextIntact(t *testing.T) {
 	}
 }
 
-func TestSearchTermAvoidsPunctuationMacOSRewrites(t *testing.T) {
-	cases := map[string]string{
-		"Family":                "Family",
-		"Rahim's Wedding Fund":  "s Wedding Fund",
-		"Office HQ - No Guests": "Office HQ",
+func TestOnlyTheExactTextIsReady(t *testing.T) {
+	cases := map[string]bool{
+		"hi":                  true,
+		"hi" + padding:        true,
+		"hi there" + padding:  false,
+		"xhi" + padding:       false,
+		padding:               false,
+		"hi" + padding + "\n": false,
+		" hi" + padding:       false,
+		"":                    false,
 	}
-	for name, want := range cases {
-		if got := searchTerm(name); got != want {
-			t.Errorf("searchTerm(%q) = %q, want %q", name, got, want)
+	for text, want := range cases {
+		err := checkReady(openChat{header: "Family", composerText: text}, "hi", family)
+
+		if (err == nil) != want {
+			t.Errorf("%q: err = %v, want ready %v", text, err, want)
 		}
+	}
+}
+
+func TestAChatThatIsAlreadyOpenIsNotOpenedAgain(t *testing.T) {
+	app := &fakeWhatsApp{
+		open:             openChat{header: "Family"},
+		storedAfterPress: []whatsapp.SentMessage{{ChatID: family.ID, Text: "hi", HasReachedServer: true}},
+	}
+
+	if _, err := app.send("hi", family); err != nil || app.opened {
+		t.Errorf("err = %v, opened again = %v", err, app.opened)
 	}
 }

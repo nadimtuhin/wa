@@ -48,7 +48,8 @@ Exit codes: `0` sent, or queued if WhatsApp is offline (the output says which), 
 ## Limits
 
 - Text only, and only to chats that already exist.
-- Leave the WhatsApp window alone during a send (about 3 seconds).
+- Leave the WhatsApp window alone during a send (about 5 seconds, longer for a chat far down the list).
+- Groups, AI chats and hidden numbers are opened from the chat list, so archived chats and chats hidden by a list filter cannot be sent to.
 - Sending opens the chat, which marks it as read.
 - A reply you started but did not finish in that chat is not detected.
 - A one-to-one chat whose number WhatsApp hides is matched by the name it shows, even if that name looks like a phone number.

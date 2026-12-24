@@ -65,11 +65,21 @@ func TestHeaderMustBelongToTheTargetChat(t *testing.T) {
 	}
 }
 
-func TestSearchResultMatchesPlainAndCommunityGroups(t *testing.T) {
-	cases := map[string]bool{"General": true, "Office, General": true, "General Chat": false}
-	for label, want := range cases {
-		if got := SearchResultMatches(label, general); got != want {
-			t.Errorf("SearchResultMatches(%q) = %v", label, got)
+func TestListRowMatchesPlainAndCommunityGroups(t *testing.T) {
+	cases := []struct {
+		label          string
+		isCommunityRow bool
+		want           bool
+	}{
+		{"General", false, true},
+		{"Office, General", true, true},
+		{"Office, General", false, false},
+		{"General Chat", true, false},
+		{"", false, false},
+	}
+	for _, c := range cases {
+		if got := ListRowMatches(c.label, c.isCommunityRow, general); got != c.want {
+			t.Errorf("ListRowMatches(%q, %v) = %v", c.label, c.isCommunityRow, got)
 		}
 	}
 }

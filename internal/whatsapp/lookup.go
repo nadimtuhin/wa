@@ -87,8 +87,8 @@ func HeaderMatches(header string, chat Chat) bool {
 	return digits != "" && onlyDigits(shown) == digits && !strings.ContainsFunc(shown, unicode.IsLetter)
 }
 
-// SearchResultMatches reports whether a search result is chat. A community group is shown as "Community, Group".
-func SearchResultMatches(label string, chat Chat) bool {
-	shown := Clean(label)
-	return SameText(shown, chat.Name) || strings.HasSuffix(shown, ", "+chat.Name)
+// ListRowMatches reports whether a row of the chat list is chat. A community group is shown as
+// "Community, Group", which only counts for such rows: another chat may really be named that way.
+func ListRowMatches(label string, isCommunityRow bool, chat Chat) bool {
+	return HeaderMatches(label, chat) || isCommunityRow && strings.HasSuffix(Clean(label), ", "+chat.Name)
 }

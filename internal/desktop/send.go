@@ -30,7 +30,7 @@ type screen interface {
 	textOnScreen() (string, error)
 	openChat() (openChat, error)
 	openLink(link string) error
-	openBySearch(chat whatsapp.Chat) error
+	openFromList(chat whatsapp.Chat) error
 	fillComposer(text string, check func(openChat) error) error
 	pressSend(check func(openChat) error) (isPressed bool, err error)
 }
@@ -87,7 +87,7 @@ func (s sender) prepare(text string, chat whatsapp.Chat) (lastMessageID int64, e
 	if chat.Phone != "" {
 		err = s.app.openLink(phoneLink(text, chat.Phone))
 	} else {
-		err = s.prefillBySearch(text, chat)
+		err = s.prefillFromList(text, chat)
 	}
 	if err != nil {
 		return 0, err
@@ -125,6 +125,9 @@ func (s sender) refuseIfBusy(chat whatsapp.Chat) error {
 	return nil
 }
 
+// padding is blank lines after the text in the message box. WhatsApp drops them when sending.
+const padding = "\n\n\n"
+
 var errDraft = errors.New("there is an unsent draft in WhatsApp. Send or clear it first")
 
 func phoneLink(text, phone string) string {
@@ -133,20 +136,39 @@ func phoneLink(text, phone string) string {
 	return "whatsapp://send?phone=" + phone + "&text=" + encodedText
 }
 
-func (s sender) prefillBySearch(text string, chat whatsapp.Chat) error {
-	// The search may show only some of the chats sharing a name, so what it shows cannot prove uniqueness.
+func (s sender) prefillFromList(text string, chat whatsapp.Chat) error {
+	// The list may show only some of the chats sharing a name, so what it shows cannot prove uniqueness.
 	sharesName, err := s.store.SharesName(chat)
 	if err != nil {
 		return err
 	}
 	if sharesName {
-		return fmt.Errorf("something else in WhatsApp is also called %q and its search cannot tell them apart. Rename one first", chat.Name)
+		return fmt.Errorf("something else in WhatsApp is also called %q and its chat list cannot tell them apart. Rename one first", chat.Name)
 	}
-	if err := s.app.openBySearch(chat); err != nil {
-		return err
+	open, err := s.app.openChat()
+	isAlreadyOpen := err == nil && checkHeader(open, chat) == nil
+	if !isAlreadyOpen {
+		if err := s.app.openFromList(chat); err != nil {
+			return err
+		}
 	}
 	if err := s.waitFor(func(open openChat) error { return checkHeader(open, chat) }); err != nil {
 		return err
+	}
+	textOnScreen, err := s.app.textOnScreen()
+	if err != nil {
+		return err
+	}
+	if textOnScreen != "" {
+		return errDraft
+	}
+	// A button left over from cleared text would not prove that WhatsApp noticed the new text.
+	hasSendButton, err := s.app.isShowing(sendButton)
+	if err != nil {
+		return err
+	}
+	if hasSendButton {
+		return errors.New("WhatsApp shows its Send button for an empty message. Type a letter there, delete it, and try again")
 	}
 	return s.app.fillComposer(text, func(open openChat) error {
 		if open.composerText != "" {
@@ -198,7 +220,7 @@ func checkReady(open openChat, text string, chat whatsapp.Chat) error {
 	if err := checkHeader(open, chat); err != nil {
 		return err
 	}
-	if !whatsapp.SameText(open.composerText, text) {
+	if !whatsapp.SameText(strings.TrimSuffix(open.composerText, padding), text) {
 		return fmt.Errorf("the message box does not hold exactly your text. Check %q for leftover text", chat.Name)
 	}
 	return nil
