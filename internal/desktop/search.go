@@ -16,6 +16,21 @@ const (
 
 // openBySearch opens a chat from the sidebar search. The caller must check which chat opened.
 func (app window) openBySearch(chat whatsapp.Chat) error {
+	defer app.press(closeSearchButton)
+	if err := enterSearch(app, searchTerm(chat.Name), typingLimit); err != nil {
+		return err
+	}
+
+	look := func() ([]searchResult, error) { return app.matchingResults(chat) }
+	result, err := waitForSingleResult(look, chat.Name, searchLimit, steadyTime)
+	if err != nil {
+		return err
+	}
+	return leaveChat(app, result.button.press)
+}
+
+// startSearch opens an empty search that is ready for typing.
+func (app window) startSearch() error {
 	isSearching, err := app.isShowing(closeSearchButton)
 	if err != nil {
 		return err
@@ -28,18 +43,10 @@ func (app window) openBySearch(chat whatsapp.Chat) error {
 	if err := app.press(searchField); err != nil {
 		return err
 	}
-	if !waitUntil(3*time.Second, func() bool { return app.seesNow(closeSearchButton) }) {
-		return errors.New("WhatsApp's search did not open")
+	if !waitUntil(3*time.Second, func() bool { return app.seesNow(closeSearchButton) && app.isSearchFocused() }) {
+		return errors.New("WhatsApp's search did not open. Leave the WhatsApp window alone and try again")
 	}
-	defer app.press(closeSearchButton)
-	app.typeSearch(searchTerm(chat.Name))
-
-	look := func() ([]searchResult, error) { return app.matchingResults(chat) }
-	result, err := waitForSingleResult(look, chat.Name, searchLimit, steadyTime)
-	if err != nil {
-		return err
-	}
-	return result.button.press()
+	return nil
 }
 
 // waitForSingleResult waits until the search shows exactly one match and keeps showing only that.
@@ -100,7 +107,7 @@ func (app window) matchingResults(chat whatsapp.Chat) ([]searchResult, error) {
 // searchTerm is the longest part of a name free of the quotes, dashes and dots that macOS
 // rewrites while typing. Results are still matched against the full name.
 func searchTerm(name string) string {
-	parts := strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune(`'"-.`, r) })
+	parts := strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune("'\"-.\r\n", r) })
 	longest := ""
 	for _, part := range parts {
 		if part = strings.TrimSpace(part); len(part) > len(longest) {

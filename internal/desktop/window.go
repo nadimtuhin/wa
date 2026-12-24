@@ -301,6 +301,19 @@ func (e element) chatButton() (element, bool) {
 	return e, false
 }
 
+func (app window) isSearchFocused() bool {
+	field, err := app.only(searchField)
+	return err == nil && bool(C.waIsFocused(C.AXUIElementRef(field)))
+}
+
+func (app window) searchText() string {
+	field, err := app.only(searchField)
+	if err != nil {
+		return ""
+	}
+	return whatsapp.Clean(field.readOrEmpty(C.valueAttribute()))
+}
+
 // typeSearch types into the focused search field: unlike the composer, it ignores a value set directly.
 func (app window) typeSearch(text string) {
 	for _, character := range text {
