@@ -54,8 +54,9 @@ type window struct {
 }
 
 type searchResult struct {
-	label  string
-	button element
+	label   string
+	preview string
+	button  element
 }
 
 func connect() (window, error) {
@@ -279,7 +280,7 @@ func (app window) chatSearchResults() ([]searchResult, error) {
 	var results []searchResult
 	for _, row := range rows {
 		if button, isFound := row.chatButton(); isFound {
-			results = append(results, searchResult{label: row.label(), button: button})
+			results = append(results, searchResult{label: row.label(), preview: row.readOrEmpty(C.valueAttribute()), button: button})
 		}
 	}
 	return results, nil
@@ -393,6 +394,6 @@ func waitUntil(limit time.Duration, condition func() bool) bool {
 		if time.Now().After(deadline) {
 			return false
 		}
-		time.Sleep(min(200*time.Millisecond, limit))
+		time.Sleep(min(200*time.Millisecond, limit/10))
 	}
 }

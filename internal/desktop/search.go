@@ -9,6 +9,11 @@ import (
 	"github.com/nadimtuhin/wa/internal/whatsapp"
 )
 
+const (
+	searchLimit = 5 * time.Second
+	steadyTime  = 600 * time.Millisecond
+)
+
 // openBySearch opens a chat from the sidebar search. The caller must check which chat opened.
 func (app window) openBySearch(chat whatsapp.Chat) error {
 	isSearching, err := app.isShowing(closeSearchButton)
@@ -29,18 +34,53 @@ func (app window) openBySearch(chat whatsapp.Chat) error {
 	defer app.press(closeSearchButton)
 	app.typeSearch(searchTerm(chat.Name))
 
+	look := func() ([]searchResult, error) { return app.matchingResults(chat) }
+	result, err := waitForSingleResult(look, chat.Name, searchLimit, steadyTime)
+	if err != nil {
+		return err
+	}
+	return result.button.press()
+}
+
+// waitForSingleResult waits until the search shows exactly one match and keeps showing only that.
+// While redrawing, WhatsApp can list the same chat twice for a moment. Two rows that differ are
+// two chats, so those are refused even if one goes away.
+func waitForSingleResult(look func() ([]searchResult, error), name string, limit, steadyFor time.Duration) (searchResult, error) {
 	var results []searchResult
-	isFound := waitUntil(5*time.Second, func() bool {
-		results, err = app.matchingResults(chat)
-		return err == nil && len(results) > 0
+	var err error
+	var singleSince time.Time
+	sawDifferentChats := false
+	isSteady := waitUntil(limit, func() bool {
+		results, err = look()
+		if err != nil || len(results) != 1 {
+			singleSince = time.Time{}
+			sawDifferentChats = sawDifferentChats || !areSameChat(results)
+			return sawDifferentChats
+		}
+		if singleSince.IsZero() {
+			singleSince = time.Now()
+		}
+		return time.Since(singleSince) >= steadyFor
 	})
-	if !isFound {
-		return errors.Join(fmt.Errorf("WhatsApp's search did not find %q", chat.Name), err)
+	switch {
+	case sawDifferentChats || len(results) > 1:
+		return searchResult{}, fmt.Errorf("WhatsApp's search shows more than one chat called %q", name)
+	case isSteady:
+		return results[0], nil
+	case len(results) == 1:
+		return searchResult{}, fmt.Errorf("WhatsApp's search for %q did not settle. Try again", name)
+	default:
+		return searchResult{}, errors.Join(fmt.Errorf("WhatsApp's search did not find %q", name), err)
 	}
-	if len(results) != 1 {
-		return fmt.Errorf("WhatsApp's search shows %d chats called %q", len(results), chat.Name)
+}
+
+func areSameChat(results []searchResult) bool {
+	for _, result := range results {
+		if result.label != results[0].label || result.preview != results[0].preview {
+			return false
+		}
 	}
-	return results[0].button.press()
+	return true
 }
 
 func (app window) matchingResults(chat whatsapp.Chat) ([]searchResult, error) {
